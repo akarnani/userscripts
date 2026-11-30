@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit: Hide Google Sign-In Popover
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Hides and suppresses the "Sign in with Google" One Tap popover on Reddit (built for mobile Safari).
 // @author       akarnani
 // @match        *://reddit.com/*
@@ -30,7 +30,13 @@
   style.textContent =
     SELECTORS.join(',\n') +
     ' { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
-  (document.head || document.documentElement).appendChild(style);
+  // At document-start the page may not have an <html> element yet, so
+  // (re)attach the style whenever possible.
+  function ensureStyle() {
+    const root = document.head || document.documentElement;
+    if (root && !style.isConnected) root.appendChild(style);
+  }
+  ensureStyle();
 
   // 2. Stop Google's library from showing One Tap at all by turning
   //    google.accounts.id.prompt() into a no-op once the library loads.
@@ -49,13 +55,14 @@
 
   // 3. Remove the container from the DOM.
   function removePopover() {
+    ensureStyle();
     patchPrompt();
     for (const el of document.querySelectorAll(SELECTORS.join(','))) {
       el.remove();
     }
   }
 
-  new MutationObserver(removePopover).observe(document.documentElement, {
+  new MutationObserver(removePopover).observe(document, {
     childList: true,
     subtree: true,
   });
