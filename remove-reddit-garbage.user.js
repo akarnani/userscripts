@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Remove Reddit Garbage
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.0.0
-// @description  Removes Reddit's nag popovers on mobile web: the Google "Sign in with Google" One Tap prompt and the "Get the Reddit app" sheet.
+// @version      1.1.0
+// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet) and restores infinite scroll when Reddit cuts the feed off.
 // @author       akarnani
 // @match        *://reddit.com/*
 // @match        *://*.reddit.com/*
@@ -87,6 +87,110 @@
     if (Date.now() < unlockUntil && body && body.classList.contains(SCROLL_LOCK)) {
       body.classList.remove(SCROLL_LOCK);
     }
+
+    // Wait until the page has finished parsing, so Reddit's own loader (if
+    // any) is already in the feed before we decide whether to take over.
+    if (document.readyState !== 'loading') setupFeeds();
+  }
+
+  // ---------------------------------------------------------------------
+  // Infinite scroll. On mobile, logged-out visitors get only the first few
+  // posts: Reddit leaves out the loader that fetches the next page. The feed
+  // still names the endpoint it would use (`reload-url`), so fetch the next
+  // page from it ourselves when you near the bottom and append the posts.
+  // ---------------------------------------------------------------------
+  const feeds = new WeakMap(); // shreddit-feed -> state
+
+  function redditHasOwnLoader(feed) {
+    return !!feed.querySelector('faceplate-partial[src*="after="], faceplate-partial[loading="lazy"][src*="more-posts"]');
+  }
+
+  function setupFeed(feed) {
+    if (feeds.has(feed) || !feed.getAttribute('reload-url') || redditHasOwnLoader(feed)) return;
+
+    const state = {
+      loading: false,
+      done: false,
+      seen: new Set(),
+      after: null, // id of the last post loaded; Reddit prunes off-screen posts, so don't read it from the DOM
+      emptyPages: 0,
+      sentinel: document.createElement('div'),
+    };
+    feeds.set(feed, state);
+    for (const a of feed.querySelectorAll('article[data-post-id]')) {
+      state.seen.add(a.dataset.postId);
+      state.after = a.dataset.postId;
+    }
+    if (!state.after) {
+      feeds.delete(feed);
+      return;
+    }
+
+    state.sentinel.style.cssText = 'padding:24px 16px;text-align:center;opacity:.6;font-size:14px;';
+    feed.after(state.sentinel);
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMore(feed, state, io);
+      },
+      { rootMargin: '1500px 0px' }
+    );
+    io.observe(state.sentinel);
+    state.sentinel.addEventListener('click', () => loadMore(feed, state, io));
+  }
+
+  async function loadMore(feed, state, io) {
+    if (state.loading || state.done || !feed.isConnected) return;
+    state.loading = true;
+    state.sentinel.textContent = 'Loading more posts…';
+    let ok = false;
+    try {
+      const url = new URL(feed.getAttribute('reload-url'), location.origin);
+      url.searchParams.set('after', btoa(state.after));
+      const res = await fetch(url, { credentials: 'include' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+
+      const page = [...doc.querySelectorAll('article[data-post-id]')];
+      if (page.length) state.after = page[page.length - 1].dataset.postId;
+
+      let added = 0;
+      for (const article of page) {
+        const id = article.dataset.postId;
+        if (state.seen.has(id)) continue;
+        state.seen.add(id);
+        const hr = document.createElement('hr');
+        hr.className = 'border-0 border-b-sm border-solid border-b-neutral-border-weak';
+        feed.append(document.adoptNode(article), hr);
+        added++;
+      }
+
+      // A page of only repeats can happen when posts shift around; skip ahead
+      // a couple of times before deciding the feed has really ended.
+      state.emptyPages = added ? 0 : state.emptyPages + 1;
+      if (!page.length || state.emptyPages >= 3) {
+        state.done = true;
+        state.sentinel.textContent = 'No more posts.';
+        io.disconnect();
+      } else {
+        state.sentinel.textContent = '';
+      }
+      ok = true;
+    } catch (err) {
+      state.sentinel.textContent = 'Couldn’t load more posts. Tap to retry.';
+    } finally {
+      state.loading = false;
+    }
+
+    // If the new posts didn't fill the screen, keep going (but after an
+    // error, wait for a tap instead of retrying in a loop).
+    if (ok && !state.done && state.sentinel.getBoundingClientRect().top < innerHeight + 1500) {
+      setTimeout(() => loadMore(feed, state, io), 0);
+    }
+  }
+
+  function setupFeeds() {
+    document.querySelectorAll('shreddit-feed').forEach(setupFeed);
   }
 
   new MutationObserver(clean).observe(document, {
@@ -96,5 +200,6 @@
     attributeFilter: ['class'],
   });
 
+  document.addEventListener('DOMContentLoaded', clean);
   clean();
 })();
