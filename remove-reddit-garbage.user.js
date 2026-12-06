@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Remove Reddit Garbage
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.4.0
+// @version      1.4.1
 // @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media), answers Reddit's over-18 prompt and auto-reveals mature media (18+ only), and restores infinite scroll when Reddit cuts the feed off.
 // @author       akarnani
 // @match        *://reddit.com/*
@@ -93,17 +93,39 @@
     location.reload();
   }
 
+  // Tampermonkey on Safari can run this script in an isolated JavaScript
+  // world: it shares the page's elements and attributes, but not Reddit's
+  // JS objects (custom element properties, `customElements`). So only use
+  // the DOM here: `:defined` to see whether Reddit has set the element up,
+  // and the reflected `blurred` attribute to reveal it.
+  let blurRetry = null;
+  let blurRetriesLeft = 40; // ~10s of retries while Reddit's code loads
+
   function fixBlur(c) {
     const revealed = c.querySelector(':scope > [slot="revealed"]');
     if (revealed && !revealedCopies.has(c)) revealedCopies.set(c, revealed.cloneNode(true));
     if (!revealed && revealedCopies.has(c)) c.append(revealedCopies.get(c).cloneNode(true));
 
-    if (!customElements.get(BLUR)) return; // not upgraded yet; the observer will call again
-    if (c.isNsfwAllowed === false) c.isNsfwAllowed = true;
-    if (c.getAttribute('reason') === 'nsfw' && c.blurred && !c.dataset.rrgRevealed && confirmedOver18()) {
-      c.dataset.rrgRevealed = '1'; // only once, so you can re-blur it yourself
-      c.blurred = false;
+    try {
+      if (c.isNsfwAllowed === false) c.isNsfwAllowed = true; // only reachable from the page's world
+    } catch (_) {}
+
+    const wantReveal =
+      c.getAttribute('reason') === 'nsfw' && c.hasAttribute('blurred') && !c.dataset.rrgRevealed && confirmedOver18();
+    if (!wantReveal) return;
+    if (!c.matches(':defined')) {
+      // Removing the attribute before Reddit sets the element up would be undone
+      // by its constructor, so try again shortly.
+      if (!blurRetry && blurRetriesLeft-- > 0) {
+        blurRetry = setTimeout(() => {
+          blurRetry = null;
+          document.querySelectorAll(BLUR).forEach(fixBlur);
+        }, 250);
+      }
+      return;
     }
+    c.dataset.rrgRevealed = '1'; // only once, so you can re-blur it yourself
+    c.removeAttribute('blurred');
   }
 
   const ALL = GARBAGE.flatMap((g) => g.selectors).join(',');
@@ -273,6 +295,5 @@
   });
 
   document.addEventListener('DOMContentLoaded', clean);
-  customElements.whenDefined(BLUR).then(clean);
   clean();
 })();
