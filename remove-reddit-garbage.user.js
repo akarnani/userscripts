@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Remove Reddit Garbage
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.3.0
-// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media), auto-reveals mature media once you've confirmed you're over 18 on Reddit, and restores infinite scroll when Reddit cuts the feed off.
+// @version      1.4.0
+// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media), answers Reddit's over-18 prompt and auto-reveals mature media (18+ only), and restores infinite scroll when Reddit cuts the feed off.
 // @author       akarnani
 // @match        *://reddit.com/*
 // @match        *://*.reddit.com/*
@@ -57,16 +57,40 @@
   // 1. When the app cover reports itself shown, the container sets
   //    isNsfwAllowed = false (hiding that button) and deletes the real media
   //    (div[slot="revealed"]). We keep a copy and put it back.
-  // 2. Once you've confirmed "Yes, I'm Over 18" on Reddit (which sets the
-  //    `over18=true` cookie), reveal mature media automatically instead of
-  //    making you tap each post. Without that cookie nothing is revealed and
-  //    Reddit's own button works as usual. Spoilers are never revealed.
+  // 2. With the `over18=true` cookie (which this script sets, below), reveal
+  //    mature media automatically instead of making you tap each post.
+  //    Spoilers are never revealed.
   // ---------------------------------------------------------------------
   const BLUR = 'shreddit-blurred-container';
   const revealedCopies = new WeakMap(); // container -> clone of its revealed slot
 
   function confirmedOver18() {
     return /(?:^|;\s*)over18=(?:true|1)(?:;|$)/.test(document.cookie);
+  }
+
+  // Answer Reddit's "Are you over 18?" prompt for you: installing this script
+  // is your confirmation (see the README). This sets the same cookie Reddit's
+  // own "Yes, I'm Over 18" button sets. The first mature page you open was
+  // already rendered without it, so reload that page once; a short cooldown
+  // stops a reload loop if Reddit ignores the cookie (e.g. when logged in,
+  // where Reddit uses an account setting instead).
+  const OVER18_RELOAD_KEY = 'rrg-over18-reload';
+  if (!confirmedOver18()) {
+    document.cookie = 'over18=true; domain=.reddit.com; path=/; max-age=31536000; samesite=lax; secure';
+  }
+  function skipOver18Prompt() {
+    if (!document.querySelector('guard-community-modal #nsfw-action-button')) return;
+    let last = 0;
+    try {
+      last = Number(sessionStorage.getItem(OVER18_RELOAD_KEY)) || 0;
+    } catch (_) {}
+    if (Date.now() - last < 5 * 60 * 1000) return;
+    try {
+      sessionStorage.setItem(OVER18_RELOAD_KEY, String(Date.now()));
+    } catch (_) {
+      return; // can't record the attempt, so don't risk a loop
+    }
+    location.reload();
   }
 
   function fixBlur(c) {
@@ -129,6 +153,7 @@
       el.replaceWith(...el.childNodes);
     });
     document.querySelectorAll(BLUR).forEach(fixBlur);
+    skipOver18Prompt();
 
     const body = document.body;
     if (Date.now() < unlockUntil && body && body.classList.contains(SCROLL_LOCK)) {
