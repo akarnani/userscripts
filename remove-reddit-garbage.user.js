@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Remove Reddit Garbage
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.2.0
-// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media) and restores infinite scroll when Reddit cuts the feed off.
+// @version      1.3.0
+// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media), auto-reveals mature media once you've confirmed you're over 18 on Reddit, and restores infinite scroll when Reddit cuts the feed off.
 // @author       akarnani
 // @match        *://reddit.com/*
 // @match        *://*.reddit.com/*
@@ -50,6 +50,38 @@
   const UNWRAP = 'xpromo-nsfw-blocking-container';
   const APP_BUTTONS = 'a.viewInApp[slot="view-in-app-button"]';
 
+  // ---------------------------------------------------------------------
+  // Mature media. Reddit wraps it in <shreddit-blurred-container reason="nsfw">,
+  // whose "View NSFW content" button just sets `blurred = false`. Two problems:
+  //
+  // 1. When the app cover reports itself shown, the container sets
+  //    isNsfwAllowed = false (hiding that button) and deletes the real media
+  //    (div[slot="revealed"]). We keep a copy and put it back.
+  // 2. Once you've confirmed "Yes, I'm Over 18" on Reddit (which sets the
+  //    `over18=true` cookie), reveal mature media automatically instead of
+  //    making you tap each post. Without that cookie nothing is revealed and
+  //    Reddit's own button works as usual. Spoilers are never revealed.
+  // ---------------------------------------------------------------------
+  const BLUR = 'shreddit-blurred-container';
+  const revealedCopies = new WeakMap(); // container -> clone of its revealed slot
+
+  function confirmedOver18() {
+    return /(?:^|;\s*)over18=(?:true|1)(?:;|$)/.test(document.cookie);
+  }
+
+  function fixBlur(c) {
+    const revealed = c.querySelector(':scope > [slot="revealed"]');
+    if (revealed && !revealedCopies.has(c)) revealedCopies.set(c, revealed.cloneNode(true));
+    if (!revealed && revealedCopies.has(c)) c.append(revealedCopies.get(c).cloneNode(true));
+
+    if (!customElements.get(BLUR)) return; // not upgraded yet; the observer will call again
+    if (c.isNsfwAllowed === false) c.isNsfwAllowed = true;
+    if (c.getAttribute('reason') === 'nsfw' && c.blurred && !c.dataset.rrgRevealed && confirmedOver18()) {
+      c.dataset.rrgRevealed = '1'; // only once, so you can re-blur it yourself
+      c.blurred = false;
+    }
+  }
+
   const ALL = GARBAGE.flatMap((g) => g.selectors).join(',');
   const UNLOCKING = GARBAGE.filter((g) => g.unlocksScroll)
     .flatMap((g) => g.selectors)
@@ -96,6 +128,7 @@
       el.querySelectorAll(APP_BUTTONS).forEach((a) => a.remove());
       el.replaceWith(...el.childNodes);
     });
+    document.querySelectorAll(BLUR).forEach(fixBlur);
 
     const body = document.body;
     if (Date.now() < unlockUntil && body && body.classList.contains(SCROLL_LOCK)) {
@@ -215,5 +248,6 @@
   });
 
   document.addEventListener('DOMContentLoaded', clean);
+  customElements.whenDefined(BLUR).then(clean);
   clean();
 })();

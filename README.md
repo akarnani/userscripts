@@ -8,7 +8,7 @@ Install Tampermonkey first, then tap an **Install** link below. Tampermonkey ope
 
 | Script | Description | |
 | --- | --- | --- |
-| Remove Reddit Garbage | Removes Reddit's mobile nag popovers: the "Sign in with Google" prompt and the "Get the Reddit app to keep exploring" sheet (and lets the page scroll again). The regular Google login button still works. | [**Install**](https://raw.githubusercontent.com/akarnani/userscripts/main/remove-reddit-garbage.user.js) |
+| Remove Reddit Garbage | Removes Reddit's mobile nag popovers: the "Sign in with Google" prompt and the "Get the Reddit app to keep exploring" sheet (and lets the page scroll again), removes the "View in app" cover on mature media and auto-reveals it once you've tapped Reddit's own "Yes, I'm Over 18", and keeps the feed loading as you scroll. The regular Google login button still works. | [**Install**](https://raw.githubusercontent.com/akarnani/userscripts/main/remove-reddit-garbage.user.js) |
 
 Installed scripts update automatically from these same links.
 
