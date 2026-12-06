@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Remove Reddit Garbage
 // @namespace    https://github.com/akarnani/userscripts
-// @version      1.1.0
-// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet) and restores infinite scroll when Reddit cuts the feed off.
+// @version      1.2.0
+// @description  Removes Reddit's nag popovers on mobile web (the "Sign in with Google" prompt and the "Get the Reddit app" sheet, and the app-only cover on mature media) and restores infinite scroll when Reddit cuts the feed off.
 // @author       akarnani
 // @match        *://reddit.com/*
 // @match        *://*.reddit.com/*
@@ -39,6 +39,16 @@
       unlocksScroll: true,
     },
   ];
+
+  // Wrappers that put an app-only prompt over real content. These are
+  // unwrapped (their contents kept) rather than removed. Currently:
+  //   <xpromo-nsfw-blocking-container>
+  //     <shreddit-blurred-container reason="nsfw">   <- Reddit's normal web blur,
+  //                                                     with its own "View NSFW content" button
+  // The blocking container draws "use the app to verify..." over it, so hiding
+  // it would hide the media too. Unwrapping leaves Reddit's web control in place.
+  const UNWRAP = 'xpromo-nsfw-blocking-container';
+  const APP_BUTTONS = 'a.viewInApp[slot="view-in-app-button"]';
 
   const ALL = GARBAGE.flatMap((g) => g.selectors).join(',');
   const UNLOCKING = GARBAGE.filter((g) => g.unlocksScroll)
@@ -82,6 +92,10 @@
 
     if (document.querySelector(UNLOCKING)) unlockUntil = Date.now() + 3000;
     document.querySelectorAll(ALL).forEach((el) => el.remove());
+    document.querySelectorAll(UNWRAP).forEach((el) => {
+      el.querySelectorAll(APP_BUTTONS).forEach((a) => a.remove());
+      el.replaceWith(...el.childNodes);
+    });
 
     const body = document.body;
     if (Date.now() < unlockUntil && body && body.classList.contains(SCROLL_LOCK)) {
